@@ -1,0 +1,185 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- ENUMS ----------
+
+enum Role {
+  SUPER_ADMIN    // مالك المنصة (أنت)
+  TENANT_OWNER   // صاحب المتجر / المطعم
+  STAFF          // كاشير أو موظف تجهيز طلبات
+  CUSTOMER       // العميل
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PREPARING
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  CASH
+  INSTAPAY
+  VODAFONE_CASH
+  CARD
+}
+
+enum PaymentStatus {
+  PENDING
+  UNDER_REVIEW   // عند رفع إيصال تحويل
+  PAID
+  FAILED
+  REFUNDED
+}
+
+// ---------- MODELS ----------
+
+model Tenant {
+  id            String   @id @default(uuid())
+  name          String
+  slug          String   @unique // مثال: frozone-mart أو alkhalat-juice
+  logoUrl       String?
+  phone         String?
+  isActive      Boolean  @default(true)
+  currency      String   @default("EGP")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  users         User[]
+  deliveryZones DeliveryZone[]
+  categories    Category[]
+  products      Product[]
+  orders        Order[]
+
+  @@index([slug])
+}
+
+model User {
+  id        String   @id @default(uuid())
+  tenantId  String?  // Nullable فقط لـ SUPER_ADMIN
+  fullName  String
+  phone     String
+  email     String?
+  password  String
+  role      Role     @default(CUSTOMER)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant    Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  orders    Order[]
+
+  @@unique([tenantId, phone]) // نفس الرقم مسموح يتكرر في متاجر مختلفة
+  @@index([tenantId, role])
+}
+
+model DeliveryZone {
+  id        String   @id @default(uuid())
+  tenantId  String
+  name      String   // مثال: الشروق 1، الشروق 2
+  fee       Decimal  @db.Decimal(10, 2)
+  isActive  Boolean  @default(true)
+
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  orders    Order[]
+
+  @@index([tenantId])
+}
+
+model Category {
+  id        String    @id @default(uuid())
+  tenantId  String
+  name      String
+  sortOrder Int       @default(0)
+  isActive  Boolean   @default(true)
+
+  tenant    Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  products  Product[]
+
+  @@index([tenantId])
+}
+
+model Product {
+  id          String      @id @default(uuid())
+  tenantId    String
+  categoryId  String
+  name        String
+  description String?
+  price       Decimal     @db.Decimal(10, 2)
+  stock       Int         @default(0)
+  imageUrl    String?
+  isAvailable Boolean     @default(true)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  category    Category    @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  orderItems  OrderItem[]
+
+  @@index([tenantId, categoryId])
+}
+
+model Order {
+  id             String        @id @default(uuid())
+  orderNumber    String        // رقم تسلسلي بسيط للعميل مثل #1042
+  tenantId       String
+  customerId     String?
+  deliveryZoneId String?
+  customerName   String
+  customerPhone  String
+  address        String?
+  tableNumber    Int?          // لطلبات المطاعم والكافيهات (QR Menu)
+  subtotal       Decimal       @db.Decimal(10, 2)
+  deliveryFee    Decimal       @default(0) @db.Decimal(10, 2)
+  serviceFee     Decimal       @default(0) @db.Decimal(10, 2)
+  totalAmount    Decimal       @db.Decimal(10, 2)
+  status         OrderStatus   @default(PENDING)
+  notes          String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  tenant         Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer       User?         @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  deliveryZone   DeliveryZone? @relation(fields: [deliveryZoneId], references: [id], onDelete: SetNull)
+  items          OrderItem[]
+  payment        Payment?
+
+  @@index([tenantId, status])
+  @@index([tenantId, createdAt])
+}
+
+model OrderItem {
+  id        String   @id @default(uuid())
+  orderId   String
+  productId String
+  quantity  Int
+  unitPrice Decimal  @db.Decimal(10, 2) // حفظ السعر وقت الطلب
+  total     Decimal  @db.Decimal(10, 2)
+
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([orderId])
+}
+
+model Payment {
+  id         String        @id @default(uuid())
+  orderId    String        @unique
+  method     PaymentMethod
+  status     PaymentStatus @default(PENDING)
+  amount     Decimal       @db.Decimal(10, 2)
+  receiptUrl String?       // رابط إيصال InstaPay أو Vodafone Cash
+  verifiedAt DateTime?
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  order      Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+}
