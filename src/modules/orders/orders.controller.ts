@@ -1,11 +1,18 @@
-import {Body,Controller,Get,Param,Patch,Post,Req,UseGuards,} from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Role } from '@prisma/client';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { OrdersService } from './orders.service';
 import { CreateOrderDto, UpdateOrderStatusDto } from './dto/orders.dto';
-import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
-import { RolesGuard } from '../../common/guards/roles.guard';
-import { Roles } from '../../common/decorators/roles.decorator';
 
 @ApiTags('Orders')
 @Controller('orders')
@@ -22,20 +29,31 @@ export class OrdersController {
   }
 
   @Get()
+  @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.TENANT_OWNER, Role.STAFF)
-  @ApiOperation({ summary: 'Get all orders for the authenticated store' })
-  getTenantOrders(@Req() req: any) {
-    return this.ordersService.getTenantOrders(req.user.tenantId);
+  @ApiOperation({ summary: 'Get paginated & filtered orders for the authenticated store' })
+  @ApiQuery({ name: 'status', required: false, example: 'PENDING' })
+  @ApiQuery({ name: 'page', required: false, example: '1' })
+  @ApiQuery({ name: 'limit', required: false, example: '20' })
+  findAll(
+    @Req() req: any,
+    @Query('status') status?: string,
+    @Query('page') page = '1',
+    @Query('limit') limit = '20',
+  ) {
+    return this.ordersService.getOrdersForTenant(
+      req.user.tenantId,
+      status,
+      Number(page) || 1,
+      Number(limit) || 20,
+    );
   }
 
   @Patch(':id/status')
+  @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.TENANT_OWNER, Role.STAFF)
   @ApiOperation({ summary: 'Update order status (Authenticated)' })
-  updateOrderStatus(
+  updateStatus(
     @Req() req: any,
     @Param('id') id: string,
     @Body() dto: UpdateOrderStatusDto,
